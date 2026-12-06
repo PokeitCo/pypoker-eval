@@ -57,8 +57,8 @@ jobs:
           set +e
           tar -czf - --exclude=./.git --exclude=./.github . \
             | ssh -i ~/.ssh/next_deploy -p 2222 -o StrictHostKeyChecking=yes \
-                -o ServerAliveInterval=30 deploy@next.pokeit.co "pypoker-eval $GITHUB_SHA" > out.txt 2>&1
+                -o ServerAliveInterval=30 deploy@next.pokeit.co "pypoker-eval $GITHUB_SHA" > "$RUNNER_TEMP/out.txt" 2>&1
           rc=$?
-          grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} ' out.txt || echo "(no status lines: the SSH connection or the script failed before starting; see deploy.log on the server)"
-          rm -f out.txt
+          grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} ' "$RUNNER_TEMP/out.txt" || echo "(no status lines: the SSH connection or the script failed before starting; see deploy.log on the server)"
+          rm -f "$RUNNER_TEMP/out.txt"
           exit $rc
