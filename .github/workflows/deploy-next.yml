@@ -47,10 +47,18 @@ jobs:
           NEXT_DEPLOY_KEY: ${{ secrets.NEXT_DEPLOY_KEY }}
           NEXT_KNOWN_HOSTS: ${{ secrets.NEXT_KNOWN_HOSTS }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           install -m 700 -d ~/.ssh
           printf '%s\n' "$NEXT_DEPLOY_KEY" > ~/.ssh/next_deploy; chmod 600 ~/.ssh/next_deploy
           printf '%s\n' "$NEXT_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # This repo is public, so its Actions logs are too. Show only the deploy
+          # script's own status lines here; the full output (Docker build, errors)
+          # stays on the server: /home/deploy/deploy-releases/deploy.log and `pk logs`.
+          set +e
           tar -czf - --exclude=./.git --exclude=./.github . \
             | ssh -i ~/.ssh/next_deploy -p 2222 -o StrictHostKeyChecking=yes \
-                -o ServerAliveInterval=30 deploy@next.pokeit.co "pypoker-eval $GITHUB_SHA"
+                -o ServerAliveInterval=30 deploy@next.pokeit.co "pypoker-eval $GITHUB_SHA" > out.txt 2>&1
+          rc=$?
+          grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} ' out.txt || echo "(no status lines: the SSH connection or the script failed before starting; see deploy.log on the server)"
+          rm -f out.txt
+          exit $rc
