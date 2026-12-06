@@ -1,0 +1,64 @@
+name: Deploy to next.pokeit.co
+
+# After every merge to master, send this repo to next.pokeit.co and rebuild the
+# Python containers there (the Python binding for poker-eval). Only master, only next.pokeit.co: the old
+# servers are never touched.
+#
+# On the server, /opt/pokeit/scripts/next-deploy.sh (in PokeitCo/pokeit-server)
+# holds imports and waits for running ones, swaps the code in, rebuilds
+# legacy-api and import-worker, checks them, and puts the previous copy back if
+# anything fails. The SSH key can run that script and nothing else.
+# Setup and by-hand steps: PokeitCo/pokeit-server, docs/runbooks/auto-deploy-next.md.
+#
+# Run it again by hand: Actions > "Deploy to next.pokeit.co" > Run workflow.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# One deploy at a time, in merge order. A newer merge never cancels a running one.
+concurrency:
+  group: deploy-next
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check the secrets are set
+        env:
+          NEXT_DEPLOY_KEY: ${{ secrets.NEXT_DEPLOY_KEY }}
+          NEXT_KNOWN_HOSTS: ${{ secrets.NEXT_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$NEXT_DEPLOY_KEY" ] || [ -z "$NEXT_KNOWN_HOSTS" ]; then
+            echo "::error::Add the NEXT_DEPLOY_KEY and NEXT_KNOWN_HOSTS secrets first (PokeitCo/pokeit-server, docs/runbooks/auto-deploy-next.md)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v5
+
+      - name: Send the code and rebuild
+        env:
+          NEXT_DEPLOY_KEY: ${{ secrets.NEXT_DEPLOY_KEY }}
+          NEXT_KNOWN_HOSTS: ${{ secrets.NEXT_KNOWN_HOSTS }}
+        run: |
+          set -uo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$NEXT_DEPLOY_KEY" > ~/.ssh/next_deploy; chmod 600 ~/.ssh/next_deploy
+          printf '%s\n' "$NEXT_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # This repo is public, so its Actions logs are too. Show only the deploy
+          # script's own status lines here; the full output (Docker build, errors)
+          # stays on the server: /home/deploy/deploy-releases/deploy.log and `pk logs`.
+          set +e
+          tar -czf - --exclude=./.git --exclude=./.github . \
+            | ssh -i ~/.ssh/next_deploy -p 2222 -o StrictHostKeyChecking=yes \
+                -o ServerAliveInterval=30 deploy@next.pokeit.co "pypoker-eval $GITHUB_SHA" > "$RUNNER_TEMP/out.txt" 2>&1
+          rc=$?
+          grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} ' "$RUNNER_TEMP/out.txt" || echo "(no status lines: the SSH connection or the script failed before starting; see deploy.log on the server)"
+          rm -f "$RUNNER_TEMP/out.txt"
+          exit $rc
