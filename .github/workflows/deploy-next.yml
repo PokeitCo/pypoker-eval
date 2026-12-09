@@ -40,7 +40,7 @@ jobs:
           NEXT_KNOWN_HOSTS: ${{ secrets.NEXT_KNOWN_HOSTS }}
         run: |
           if [ -z "$NEXT_DEPLOY_KEY" ] || [ -z "$NEXT_KNOWN_HOSTS" ]; then
-            echo "::error::Add the NEXT_DEPLOY_KEY and NEXT_KNOWN_HOSTS secrets to the next-deploy environment first (PokeitCo/pokeit-server, docs/runbooks/auto-deploy-next.md)"
+            echo "::error::Add the NEXT_DEPLOY_KEY secret to the next-deploy environment, and the NEXT_KNOWN_HOSTS secret, first (PokeitCo/pokeit-server, docs/runbooks/auto-deploy-next.md)"
             exit 1
           fi
 
