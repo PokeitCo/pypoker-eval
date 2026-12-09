@@ -27,6 +27,10 @@ permissions:
 
 jobs:
   deploy:
+    # The deploy key is an environment secret: only the deploy branch may use the
+    # next-deploy environment (Settings > Environments), so a branch or pull
+    # request that edits a workflow cannot get the key.
+    environment: next-deploy
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -36,7 +40,7 @@ jobs:
           NEXT_KNOWN_HOSTS: ${{ secrets.NEXT_KNOWN_HOSTS }}
         run: |
           if [ -z "$NEXT_DEPLOY_KEY" ] || [ -z "$NEXT_KNOWN_HOSTS" ]; then
-            echo "::error::Add the NEXT_DEPLOY_KEY and NEXT_KNOWN_HOSTS secrets first (PokeitCo/pokeit-server, docs/runbooks/auto-deploy-next.md)"
+            echo "::error::Add the NEXT_DEPLOY_KEY and NEXT_KNOWN_HOSTS secrets to the next-deploy environment first (PokeitCo/pokeit-server, docs/runbooks/auto-deploy-next.md)"
             exit 1
           fi
 
