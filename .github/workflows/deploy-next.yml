@@ -5,9 +5,12 @@ name: Deploy to next.pokeit.co
 # servers are never touched.
 #
 # On the server, /opt/pokeit/scripts/next-deploy.sh (in PokeitCo/pokeit-server)
-# holds imports and waits for running ones, swaps the code in, rebuilds
-# legacy-api and import-worker, checks them, and puts the previous copy back if
-# anything fails. The SSH key can run that script and nothing else.
+# queues the upload and this job ends in seconds (Actions bills by the minute).
+# The server then holds imports and waits for running ones, swaps the code in,
+# rebuilds legacy-api and import-worker, checks them, and puts the previous copy
+# back if anything fails (a docs-only change is put in place without either).
+# Its result: deploy.log there, or `next-deploy.sh status`; a failure shows as a
+# warning on the next deploy run. The SSH key can run that script and nothing else.
 # Setup and by-hand steps: PokeitCo/pokeit-server, docs/runbooks/auto-deploy-next.md.
 #
 # Run it again by hand: Actions > "Deploy to next.pokeit.co" > Run workflow.
@@ -32,7 +35,8 @@ jobs:
     # request that edits a workflow cannot get the key.
     environment: next-deploy
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The upload and hand-off take seconds; the waiting happens on the server.
+    timeout-minutes: 10
     steps:
       - name: Check the secrets are set
         env:
@@ -56,13 +60,14 @@ jobs:
           printf '%s\n' "$NEXT_DEPLOY_KEY" > ~/.ssh/next_deploy; chmod 600 ~/.ssh/next_deploy
           printf '%s\n' "$NEXT_KNOWN_HOSTS" > ~/.ssh/known_hosts
           # This repo is public, so its Actions logs are too. Show only the deploy
-          # script's own status lines here; the full output (Docker build, errors)
-          # stays on the server: /home/deploy/deploy-releases/deploy.log and `pk logs`.
+          # script's own status lines and warnings (earlier failed deploys) here;
+          # the full output (Docker build, errors) stays on the server:
+          # /home/deploy/deploy-releases/deploy.log and logs/, and `pk logs`.
           set +e
           tar -czf - --exclude=./.git --exclude=./.github . \
             | ssh -i ~/.ssh/next_deploy -p 2222 -o StrictHostKeyChecking=yes \
                 -o ServerAliveInterval=30 deploy@next.pokeit.co "pypoker-eval $GITHUB_SHA" > "$RUNNER_TEMP/out.txt" 2>&1
           rc=$?
-          grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} ' "$RUNNER_TEMP/out.txt" || echo "(no status lines: the SSH connection or the script failed before starting; see deploy.log on the server)"
+          grep -E '^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} |::warning::)' "$RUNNER_TEMP/out.txt" || echo "(no status lines: the SSH connection or the script failed before starting; see deploy.log on the server)"
           rm -f "$RUNNER_TEMP/out.txt"
           exit $rc
