@@ -56,13 +56,22 @@ The string __ (two underscore) or the number 255 are placeholders
 meaning that the card is unknown.
 """
 
-    def best(self, side, hand, board = []):
+    # The short deck games this version knows, for callers that may run with
+    # an older one.
+    SHORTDECK_GAMES = ("shortdeck", "shortdeck_trips")
+
+    def best(self, side, hand, board = [], game = None):
         """\
 Return the best five card combination that can be made with the cards
 listed in "hand" and, optionally, board. The "side" may be "hi" or
 "low". The "board" argument must only be provided for variants where
 knowing if a given card is taken from the board or not is significant
 (such as Omaha but not Holdem).
+
+Set "game" to "shortdeck" or "shortdeck_trips" to rank a short deck (6+)
+hand; see the "poker_eval" method. Leave "board" empty then, as for Holdem.
+The numerical value of such a hand can only be compared with values from
+the same game.
 
 A list is returned. The first element is the numerical value
 of the hand (better hands have higher values if "side" is "hi" and
@@ -90,11 +99,11 @@ Examples:
 [268435455, ['Nothing']] means there is no qualifying low
 """
         if len(hand + board) >= 5:
-            return _pokereval.eval_hand(side, hand, board)
+            return _pokereval.eval_hand(side, hand, board, game)
         else:
             return False
 
-    def best_hand(self, side, hand, board = []):
+    def best_hand(self, side, hand, board = [], game = None):
         """\
 Return the best five card combination that can be made with the cards
 listed in "hand" and, optionaly, board. The "side" may be "hi" or
@@ -102,11 +111,11 @@ listed in "hand" and, optionaly, board. The "side" may be "hi" or
 by the "best" method.
 """
         if len(hand + board) >= 5:
-            return _pokereval.eval_hand(side, hand, board)[1]
+            return _pokereval.eval_hand(side, hand, board, game)[1]
         else:
             return False
 
-    def best_hand_value(self, side, hand, board = []):
+    def best_hand_value(self, side, hand, board = [], game = None):
         """\
 Return the best five card combination that can be made with the cards
 listed in "hand" and, optionaly, board. The "side" may be "hi" or
@@ -114,7 +123,7 @@ listed in "hand" and, optionaly, board. The "side" may be "hi" or
 by the "best" method.
 """
         if len(hand + board) >= 5:
-            return _pokereval.eval_hand(side, hand, board)[0]
+            return _pokereval.eval_hand(side, hand, board, game)[0]
         else:
             return False
 
@@ -190,7 +199,12 @@ the expected value of each hand. The poker game description is provided as a set
 of keyword arguments with the following meaning:
 
 game      : the variant (holdem, holdem8, omaha, omaha8, 7stud, 7stud8, razz,
-            5draw, 5draw8, 5drawnsq, lowball, lowball27). 
+            5draw, 5draw8, 5drawnsq, lowball, lowball27, shortdeck,
+            shortdeck_trips).
+            shortdeck and shortdeck_trips are 6+ hold'em, played without the
+            cards below a six: a flush beats a full house and A6789 is the
+            lowest straight. A straight beats three of a kind in shortdeck,
+            three of a kind beats a straight in shortdeck_trips.
             Mandatory, no default.
                     
 pockets   : list of pocket cards for each player still in game. Each member
