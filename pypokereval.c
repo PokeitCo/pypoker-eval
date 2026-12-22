@@ -54,6 +54,7 @@
 #include "inlines/eval_low8.h"
 #include "inlines/eval_joker_low.h"
 #include "inlines/eval_omaha.h"
+#include "inlines/eval_shortdeck.h"
 #include "deck_std.h"
 #include "rules_std.h"
 
@@ -185,6 +186,18 @@
     err = 0;								\
   })
 
+#define INNER_LOOP_SHORTDECK						\
+  INNER_LOOP({								\
+    StdDeck_CardMask _hand;						\
+    StdDeck_CardMask_OR(_hand, board, cardsDealt[0]);			\
+    StdDeck_CardMask_OR(_hand, _hand, pockets[i]);			\
+    StdDeck_CardMask_OR(_hand, _hand, cardsDealt[i + 1]);		\
+    hival[i] = StdDeck_ShortDeck_EVAL_N(_hand, 7,			\
+					game == game_shortdeck_trips);	\
+    loval[i] = LowHandVal_NOTHING;					\
+    err = 0;								\
+  })
+
 #define INNER_LOOP_ANY_HILO						\
   INNER_LOOP({								\
     StdDeck_CardMask _hand;						\
@@ -287,6 +300,9 @@
     err = 0;								\
   })
 
+#define IS_SHORTDECK(game)						\
+  ((game) == game_shortdeck || (game) == game_shortdeck_trips)
+
 static int 
 pyenumExhaustive(enum_game_t game, StdDeck_CardMask pockets[],
 		 int numToDeal[],
@@ -310,6 +326,11 @@ pyenumExhaustive(enum_game_t game, StdDeck_CardMask pockets[],
     StdDeck_CardMask_OR(dead, dead, pockets[i]);
   }
 
+  if (IS_SHORTDECK(game)) {
+    StdDeck_CardMask missing = StdDeck_ShortDeck_MISSING();
+    StdDeck_CardMask_OR(dead, dead, missing);
+  }
+
   if (game == game_holdem) {
     if(totalToDeal > 0) {
       DECK_ENUMERATE_COMBINATIONS_D(StdDeck, cardsDealt,
@@ -317,6 +338,14 @@ pyenumExhaustive(enum_game_t game, StdDeck_CardMask pockets[],
 				    dead, INNER_LOOP_ANY_HIGH);
     } else {
       INNER_LOOP_ANY_HIGH;
+    }
+  } else if (IS_SHORTDECK(game)) {
+    if(totalToDeal > 0) {
+      DECK_ENUMERATE_COMBINATIONS_D(StdDeck, cardsDealt,
+				    sizeToDeal, numToDeal,
+				    dead, INNER_LOOP_SHORTDECK);
+    } else {
+      INNER_LOOP_SHORTDECK;
     }
   } else if (game == game_holdem8) {
     if(totalToDeal > 0) {
@@ -404,10 +433,19 @@ pyenumSample(enum_game_t game, StdDeck_CardMask pockets[],
     StdDeck_CardMask_OR(dead, dead, pockets[i]);
   }
 
+  if (IS_SHORTDECK(game)) {
+    StdDeck_CardMask missing = StdDeck_ShortDeck_MISSING();
+    StdDeck_CardMask_OR(dead, dead, missing);
+  }
+
   if (game == game_holdem) {
     DECK_MONTECARLO_PERMUTATIONS_D(StdDeck, cardsDealt,
 				   sizeToDeal, numToDeal,
 				   dead, iterations, INNER_LOOP_ANY_HIGH);
+  } else if (IS_SHORTDECK(game)) {
+    DECK_MONTECARLO_PERMUTATIONS_D(StdDeck, cardsDealt,
+				   sizeToDeal, numToDeal,
+				   dead, iterations, INNER_LOOP_SHORTDECK);
   } else if (game == game_holdem8) {
     DECK_MONTECARLO_PERMUTATIONS_D(StdDeck, cardsDealt,
 				   sizeToDeal, numToDeal,
@@ -455,6 +493,19 @@ pyenumSample(enum_game_t game, StdDeck_CardMask pockets[],
 }
 
 #define NOCARD 255
+
+/*
+ * Set an exception and return -1 if there is a card below a six in cards.
+ */
+static int check_shortdeck(CardMask cards)
+{
+  CardMask missing = StdDeck_ShortDeck_MISSING();
+  if(StdDeck_CardMask_ANY_SET(cards, missing)) {
+    PyErr_SetString(PyExc_RuntimeError, "there are no cards below a six in short deck");
+    return -1;
+  }
+  return 0;
+}
 
 static int PyList2CardMask(PyObject* object, CardMask* cardsp)
 {
@@ -627,7 +678,7 @@ int findanddelete(CardMask* hand, int rank)
 #define LOWRANK2RANK(c) ((c) == StdDeck_Rank_2 ? StdDeck_Rank_ACE : (c-1))
 
 static PyObject*
-CardMask2SortedPyList(CardMask hand, int low)
+CardMask2SortedPyList(CardMask hand, int low, enum_game_t game)
 {
   int i;
   HandVal handval;
@@ -642,11 +693,15 @@ CardMask2SortedPyList(CardMask hand, int low)
   
   if(low) {
     handval = Hand_EVAL_LOW8(hand, 5);
+  } else if(IS_SHORTDECK(game)) {
+    handval = StdDeck_ShortDeck_EVAL_N(hand, 5, game == game_shortdeck_trips);
   } else {
     handval = Hand_EVAL_N(hand, 5);
   }
 
   int htype = HandVal_HANDTYPE(handval);
+  if(!low && IS_SHORTDECK(game))
+    htype = StdDeck_ShortDeck_STDTYPE(htype, game == game_shortdeck_trips);
   {
     PyObject* pyvalue = Py_BuildValue("s", StdRules_handTypeNames[htype]);
     PyList_Append(result, pyvalue);
@@ -661,6 +716,8 @@ CardMask2SortedPyList(CardMask hand, int low)
       if(htype == HandType_STRAIGHT || htype == HandType_STFLUSH) {
 	for(i = rank; rank - i < 5; i--) {
 	  int rank_modulo = i < 0 ? StdDeck_Rank_ACE : i;
+	  /* the ace ends the lowest straight, which is 9-8-7-6-A in short deck */
+	  if(IS_SHORTDECK(game) && i == StdDeck_Rank_5) rank_modulo = StdDeck_Rank_ACE;
 	  PyObject* pyvalue = Py_BuildValue("i", findanddelete(&hand, rank_modulo));
 	  PyList_Append(result, pyvalue);
 	  Py_DECREF(pyvalue);
@@ -839,7 +896,7 @@ OmahaHiLow8_Best(StdDeck_CardMask hole, StdDeck_CardMask board,
 }
 
 static char doc_eval_hand[] = 
-"return the evaluation of the hand, either low or hi. Result is a list, first element hand value, second element the best 5 card hand as a list of card values.";
+"return the evaluation of the hand, either low or hi. The optional last argument is the game, which only matters when it is shortdeck or shortdeck_trips. Result is a list, first element hand value, second element the best 5 card hand as a list of card values.";
 
 static PyObject*
 eval_hand(PyObject* self, PyObject *args)
@@ -848,6 +905,8 @@ eval_hand(PyObject* self, PyObject *args)
   char* hilow_string = 0;
   PyObject* pyhand = 0;
   PyObject* pyboard = 0;
+  char* game_string = 0;
+  enum_game_t game = game_holdem;
   int low = 0;
   CardMask hand;
   CardMask board;
@@ -857,13 +916,20 @@ eval_hand(PyObject* self, PyObject *args)
 
   StdDeck_CardMask_RESET(best);
 
-  if (!PyArg_ParseTuple(args, "sOO", &hilow_string, &pyhand, &pyboard))
+  if (!PyArg_ParseTuple(args, "sOO|z", &hilow_string, &pyhand, &pyboard, &game_string))
     return NULL; 
 
   if(!strcmp(hilow_string, "low"))
     low = 1;
 
+  if(game_string && !strcmp(game_string, "shortdeck"))
+    game = game_shortdeck;
+  else if(game_string && !strcmp(game_string, "shortdeck_trips"))
+    game = game_shortdeck_trips;
+
   if(PyList2CardMask(pyhand, &hand) < 0)
+    return NULL;
+  if(IS_SHORTDECK(game) && check_shortdeck(hand) < 0)
     return NULL;
 
   board_size = PyList2CardMask(pyboard, &board);
@@ -906,6 +972,8 @@ eval_hand(PyObject* self, PyObject *args)
 
       if(low) {
 	handval = Hand_EVAL_LOW8(cards, 5);
+      } else if(IS_SHORTDECK(game)) {
+	handval = StdDeck_ShortDeck_EVAL_N(cards, 5, game == game_shortdeck_trips);
       } else {
 	handval = Hand_EVAL_N(cards, 5);
       }
@@ -929,7 +997,7 @@ eval_hand(PyObject* self, PyObject *args)
     Py_DECREF(pyvalue);
   }
   {
-    PyObject* pyvalue = CardMask2SortedPyList(best, low);
+    PyObject* pyvalue = CardMask2SortedPyList(best, low, game);
     PyList_Append(result, pyvalue);
     Py_DECREF(pyvalue);
   }
@@ -991,9 +1059,14 @@ poker_eval(PyObject* self, PyObject *args, PyObject *keywds)
     params = enumGameParams(game_lowball);
   } else if(!strcmp(game, "lowball27")) {
     params = enumGameParams(game_lowball27);
+  } else if(!strcmp(game, "shortdeck")) {
+    params = enumGameParams(game_shortdeck);
+  } else if(!strcmp(game, "shortdeck_trips")) {
+    params = enumGameParams(game_shortdeck_trips);
   }
   if(params == 0) {
-    PyErr_Format(PyExc_RuntimeError, "game %s is not a valid value (holdem, holdem8, omaha, omaha8, 7stud, 7stud8, 7studnsq, razz, 5draw, 5draw8, 5drawnsq, lowball, lowball27)", game);
+    PyErr_Format(PyExc_RuntimeError, "game %s is not a valid value (holdem, holdem8, omaha, omaha8, 7stud, 7stud8, 7studnsq, razz, 5draw, 5draw8, 5drawnsq, lowball, lowball27, shortdeck, shortdeck_trips)", game);
+    return NULL;
   }
 
   if(!PyList_Check(pypockets)) {
@@ -1037,6 +1110,14 @@ poker_eval(PyObject* self, PyObject *args, PyObject *keywds)
       goto err;
   } else {
     CardMask_RESET(dead_cards);
+  }
+
+  if(IS_SHORTDECK(params->game)) {
+    if(check_shortdeck(board_cards) < 0)
+      goto err;
+    for(i = 0; i < pockets_size; i++)
+      if(check_shortdeck(pockets[i]) < 0)
+	goto err;
   }
 
   {

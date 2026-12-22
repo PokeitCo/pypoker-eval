@@ -78,9 +78,10 @@ pkgconfig_DATA = pypoker-eval.pc
 EXTRA_DIST = config/python.m4 config/ccpython.m4 \
 	test.py \
 	bug-1823.py \
+	test_shortdeck.py \
 	pypoker-eval.vcproj pypoker-eval.sln \
 	INSTALL.windows \
 	$(wildcard gentoo/dev-games/pypoker-eval/*.ebuild)
 
 TESTS_ENVIRONMENT = ${PYTHON}
-TESTS = test.py bug-1823.py
+TESTS = test.py bug-1823.py test_shortdeck.py
