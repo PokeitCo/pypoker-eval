@@ -52,6 +52,8 @@
 #include "inlines/eval.h"
 #include "inlines/eval_low.h"
 #include "inlines/eval_low8.h"
+#include "inlines/eval_low27.h"
+#include "inlines/eval_badugi.h"
 #include "inlines/eval_joker_low.h"
 #include "inlines/eval_omaha.h"
 #include "inlines/eval_shortdeck.h"
@@ -296,7 +298,7 @@
     StdDeck_CardMask _hand;						\
     StdDeck_CardMask_OR(_hand, pockets[i], cardsDealt[i + 1]);		\
     hival[i] = HandVal_NOTHING;						\
-    loval[i] = StdDeck_StdRules_EVAL_N(_hand, 5);			\
+    loval[i] = StdDeck_Lowball27_BEST(_hand, NULL);			\
     err = 0;								\
   })
 
@@ -677,8 +679,54 @@ int findanddelete(CardMask* hand, int rank)
 
 #define LOWRANK2RANK(c) ((c) == StdDeck_Rank_2 ? StdDeck_Rank_ACE : (c-1))
 
+/*
+ * How eval_hand ranks a low hand. The first is what side "low" has always
+ * meant; the others are asked for by game name.
+ */
+typedef enum {
+  low_a5_or8,		/* ace to five, nothing if it is worse than an eight low */
+  low_a5,		/* ace to five, no limit: razz, lowball */
+  low_27,		/* deuce to seven, the ace is high: lowball27 */
+  low_badugi,		/* badugi, the ace is low */
+  low_badugi_acehigh	/* badugi, the ace is high */
+} low_rules_t;
+
+#define IS_BADUGI(rules) ((rules) == low_badugi || (rules) == low_badugi_acehigh)
+
+/* The value of a low hand of five cards */
+static HandVal
+LowEval5(CardMask cards, low_rules_t rules)
+{
+  if(rules == low_27)
+    return StdDeck_Lowball27_EVAL_N(cards, 5);
+  if(rules == low_a5)
+    return Hand_EVAL_LOW(cards, 5);
+  return Hand_EVAL_LOW8(cards, 5);
+}
+
+/* ["Badugi", card, ...], highest card first. There are four at the most. */
 static PyObject*
-CardMask2SortedPyList(CardMask hand, int low, enum_game_t game)
+Badugi2PyList(CardMask hand, HandVal handval, int ace_high)
+{
+  int i;
+  int ncards = Badugi_NCARDS(handval);
+  PyObject* result = PyList_New(0);
+  PyObject* pyvalue = Py_BuildValue("s", ncards ? "Badugi" : "Nothing");
+  PyList_Append(result, pyvalue);
+  Py_DECREF(pyvalue);
+
+  for(i = 0; i < ncards; i++) {
+    int rank = (handval >> (HandVal_TOP_CARD_SHIFT - i * HandVal_CARD_WIDTH)) & HandVal_CARD_MASK;
+    if(!ace_high) rank = LOWRANK2RANK(rank);
+    pyvalue = Py_BuildValue("i", findanddelete(&hand, rank));
+    PyList_Append(result, pyvalue);
+    Py_DECREF(pyvalue);
+  }
+  return result;
+}
+
+static PyObject*
+CardMask2SortedPyList(CardMask hand, int low, enum_game_t game, low_rules_t rules)
 {
   int i;
   HandVal handval;
@@ -692,7 +740,9 @@ CardMask2SortedPyList(CardMask hand, int low, enum_game_t game)
   }
   
   if(low) {
-    handval = Hand_EVAL_LOW8(hand, 5);
+    handval = LowEval5(hand, rules);
+    /* The ranks in a 2-7 hand are those of a high hand */
+    if(rules == low_27) low = 0;
   } else if(IS_SHORTDECK(game)) {
     handval = StdDeck_ShortDeck_EVAL_N(hand, 5, game == game_shortdeck_trips);
   } else {
@@ -896,7 +946,7 @@ OmahaHiLow8_Best(StdDeck_CardMask hole, StdDeck_CardMask board,
 }
 
 static char doc_eval_hand[] = 
-"return the evaluation of the hand, either low or hi. The optional last argument is the game, which only matters when it is shortdeck or shortdeck_trips. Result is a list, first element hand value, second element the best 5 card hand as a list of card values.";
+"return the evaluation of the hand, either low or hi. The optional last argument is the game, which only matters when it is shortdeck or shortdeck_trips (hi), or razz, lowball, lowball27, badugi or badugi_acehigh (low). Result is a list, first element hand value, second element the best 5 card hand as a list of card values.";
 
 static PyObject*
 eval_hand(PyObject* self, PyObject *args)
@@ -907,6 +957,7 @@ eval_hand(PyObject* self, PyObject *args)
   PyObject* pyboard = 0;
   char* game_string = 0;
   enum_game_t game = game_holdem;
+  low_rules_t rules = low_a5_or8;
   int low = 0;
   CardMask hand;
   CardMask board;
@@ -926,6 +977,19 @@ eval_hand(PyObject* self, PyObject *args)
     game = game_shortdeck;
   else if(game_string && !strcmp(game_string, "shortdeck_trips"))
     game = game_shortdeck_trips;
+  else if(game_string && (!strcmp(game_string, "razz") || !strcmp(game_string, "lowball")))
+    rules = low_a5;
+  else if(game_string && !strcmp(game_string, "lowball27"))
+    rules = low_27;
+  else if(game_string && !strcmp(game_string, "badugi"))
+    rules = low_badugi;
+  else if(game_string && !strcmp(game_string, "badugi_acehigh"))
+    rules = low_badugi_acehigh;
+
+  if(rules != low_a5_or8 && !low) {
+    PyErr_Format(PyExc_RuntimeError, "%s only has a low hand", game_string);
+    return NULL;
+  }
 
   if(PyList2CardMask(pyhand, &hand) < 0)
     return NULL;
@@ -933,6 +997,19 @@ eval_hand(PyObject* self, PyObject *args)
     return NULL;
 
   board_size = PyList2CardMask(pyboard, &board);
+
+  if(board_size > 0 && rules != low_a5_or8) {
+    PyErr_Format(PyExc_RuntimeError, "%s has no board", game_string);
+    return NULL;
+  }
+
+  if(IS_BADUGI(rules)) {
+    PyObject* pycards;
+    best_handval = StdDeck_Badugi_EVAL(hand, rules == low_badugi_acehigh, &best);
+    pycards = Badugi2PyList(best, best_handval, rules == low_badugi_acehigh);
+    result = Py_BuildValue("[iN]", best_handval, pycards);
+    return result;
+  }
 
   if(board_size > 0) {
     CardMask hicards;
@@ -971,7 +1048,7 @@ eval_hand(PyObject* self, PyObject *args)
       HandVal handval;
 
       if(low) {
-	handval = Hand_EVAL_LOW8(cards, 5);
+	handval = LowEval5(cards, rules);
       } else if(IS_SHORTDECK(game)) {
 	handval = StdDeck_ShortDeck_EVAL_N(cards, 5, game == game_shortdeck_trips);
       } else {
@@ -997,7 +1074,7 @@ eval_hand(PyObject* self, PyObject *args)
     Py_DECREF(pyvalue);
   }
   {
-    PyObject* pyvalue = CardMask2SortedPyList(best, low, game);
+    PyObject* pyvalue = CardMask2SortedPyList(best, low, game, rules);
     PyList_Append(result, pyvalue);
     Py_DECREF(pyvalue);
   }

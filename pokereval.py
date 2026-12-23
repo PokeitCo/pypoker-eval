@@ -60,6 +60,10 @@ meaning that the card is unknown.
     # an older one.
     SHORTDECK_GAMES = ("shortdeck", "shortdeck_trips")
 
+    # The same for the low hands that the "best" method ranks by game.
+    LOW_GAMES = ("razz", "lowball", "lowball27", "badugi", "badugi_acehigh")
+    BADUGI_GAMES = ("badugi", "badugi_acehigh")
+
     def best(self, side, hand, board = [], game = None):
         """\
 Return the best five card combination that can be made with the cards
@@ -72,6 +76,19 @@ Set "game" to "shortdeck" or "shortdeck_trips" to rank a short deck (6+)
 hand; see the "poker_eval" method. Leave "board" empty then, as for Holdem.
 The numerical value of such a hand can only be compared with values from
 the same game.
+
+Without a "game", side "low" is a low that must be an eight or better.
+Set "game" for the games that are played for low alone (side "low", and no
+"board"), to get the best hand out of all the cards given:
+
+razz, lowball  : ace to five. Straights and flushes don't count.
+lowball27      : deuce to seven. The ace is high, straights and flushes
+                 count against you.
+badugi         : up to four cards of different ranks and suits, the ace is
+                 low. Takes any number of cards. The second element of the
+                 list is "Badugi" and one to four cards, highest first.
+badugi_acehigh : the same, but the ace is high (the badugi half of
+                 Badeucey).
 
 A list is returned. The first element is the numerical value
 of the hand (better hands have higher values if "side" is "hi" and
@@ -97,8 +114,9 @@ Examples:
 [134414336, ['StFlush', 29, 28, 27, 26, 38]] is the wheel five to ace, clubs
 [475920, ['NoPair', 45, 29, 41, 39, 51]] is As, 8s, 5c, 4s, 2s 
 [268435455, ['Nothing']] means there is no qualifying low
+[480256, ['Badugi', 6, 17, 42, 38]] is the badugi 8h, 6d, 5s, Ac
 """
-        if len(hand + board) >= 5:
+        if len(hand + board) >= 5 or (game in self.BADUGI_GAMES and hand):
             return _pokereval.eval_hand(side, hand, board, game)
         else:
             return False
@@ -110,7 +128,7 @@ listed in "hand" and, optionaly, board. The "side" may be "hi" or
 "low". The returned value is the second element of the list returned
 by the "best" method.
 """
-        if len(hand + board) >= 5:
+        if len(hand + board) >= 5 or (game in self.BADUGI_GAMES and hand):
             return _pokereval.eval_hand(side, hand, board, game)[1]
         else:
             return False
@@ -122,7 +140,7 @@ listed in "hand" and, optionaly, board. The "side" may be "hi" or
 "low". The returned value is the first element of the list returned
 by the "best" method.
 """
-        if len(hand + board) >= 5:
+        if len(hand + board) >= 5 or (game in self.BADUGI_GAMES and hand):
             return _pokereval.eval_hand(side, hand, board, game)[0]
         else:
             return False
